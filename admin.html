@@ -75,7 +75,7 @@ tr:last-child td{border-bottom:none}
 <div class="container">
   <div class="login-box" id="loginPage">
     <h1>🔐 DG 管理后台</h1>
-    <p class="note">本页是 GitHub Pages 静态页面，源码公开、没有服务端密码校验。GitHub Token 是唯一凭据，仅保存在你本机浏览器；留空可只读查看工单，回复工单需要带仓库 Issue 写权限的有效 Token。请勿在公共电脑勾选记住。</p>
+    <p class="note">本页是 GitHub Pages 静态页面，源码公开、没有服务端密码校验。GitHub Token 是唯一凭据，仅保存在你本机浏览器；留空可只读查看工单；回复与状态写回需要带仓库 Issue 写权限的有效 Token。工单状态会直接同步回 GitHub Issue（处理中标签 / 关闭 / 忽略）。请勿在公共电脑勾选记住。</p>
     <input type="password" id="adminToken" placeholder="GitHub Token（可选，回复工单时需要）" onkeydown="if(event.key==='Enter')login()">
     <button class="btn btn-primary" style="width:100%" onclick="login()">进入后台</button>
   </div>
@@ -159,12 +159,15 @@ async function loadTickets(){
     if(i.title.includes('[Bug上报]')) type='bug';
     if(i.title.includes('[误报上报]')) type='false_positive';
     if(i.title.includes('[功能建议]')) type='feature';
+    const lnames = (i.labels||[]).map(l=>l.name);
+    let status;
+    if(i.state==='closed'){ status = lnames.includes('wontfix') ? 'ignored' : 'fixed'; }
+    else { status = lnames.includes('status/processing') ? 'processing' : 'pending'; }
     return {
       id:i.number, type:type, content:i.body || '',
       time:new Date(i.created_at).toLocaleString(),
       user:i.user ? i.user.login : '匿名',
-      status: i.state==='open'?'pending':'fixed',
-      note:''
+      status:status, note:''
     };
   });
   renderStats(); renderList();
@@ -210,20 +213,37 @@ function openDetail(id){
 }
 function closeModal(){document.getElementById('ticketModal').style.display='none';currentTicketId=null;}
 
+async function patchIssueStatus(id, status){
+  const state = (status==='fixed'||status==='ignored') ? 'closed' : 'open';
+  let labels = [];
+  if(status==='processing') labels = ['status/processing'];
+  else if(status==='ignored') labels = ['wontfix'];
+  const res = await fetch(`https://api.github.com/repos/${REPO}/issues/${id}`, {
+    method:'PATCH', headers:{Authorization:"token " + ghToken,'Content-Type':'application/json'},
+    body:JSON.stringify({state:state, labels:labels})
+  });
+  return res.ok;
+}
+
 async function saveTicket(){
+  const status = document.getElementById('mStatus').value;
   const replyText = document.getElementById('mNote').value.trim();
+  if(!ghToken){ alert('保存状态或回复需要有效 GitHub Token（当前未填或已失效）'); return; }
+  let stateOk;
+  try{ stateOk = await patchIssueStatus(currentTicketId, status); }
+  catch(e){ alert('网络异常，状态写回失败'); return; }
+  if(!stateOk){ alert('状态写回失败（Token 权限不足、已失效或标签不存在）'); return; }
   if(replyText){
-    if(!ghToken){ alert('回复工单需要有效 GitHub Token（当前未填或已失效）'); return; }
     let res;
     try{
       res = await fetch(`https://api.github.com/repos/${REPO}/issues/${currentTicketId}/comments`, {
         method:'POST', headers:{Authorization:"token " + ghToken,'Content-Type':'application/json'},
         body:JSON.stringify({body:replyText})
       });
-    }catch(e){ alert('网络异常，评论发送失败'); return; }
-    if(!res.ok){ alert('评论发送失败 HTTP ' + res.status + '（Token 权限不足或已失效）'); return; }
+    }catch(e){ closeModal(); loadTickets(); alert('状态已同步，但评论网络异常未发出'); return; }
+    if(!res.ok){ closeModal(); loadTickets(); alert('状态已同步，但评论发送失败 HTTP ' + res.status); return; }
   }
-  closeModal(); loadTickets(); alert('回复已发送给用户');
+  closeModal(); loadTickets(); alert('已保存并同步到 GitHub');
 }
 
 function exportCSV(){
