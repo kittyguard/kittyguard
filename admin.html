@@ -20,8 +20,9 @@ body{background:var(--bg);color:var(--text);font-family:var(--font-body);line-he
 .top-bar h1{font-size:24px;font-weight:900;display:flex;align-items:center;gap:10px}
 .top-bar .logout{color:var(--muted);font-size:13px;cursor:pointer}
 .top-bar .logout:hover{color:var(--danger)}
-.login-box{max-width:400px;margin:120px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:36px}
-.login-box h1{font-size:20px;font-weight:900;text-align:center;margin-bottom:24px}
+.login-box{max-width:420px;margin:120px auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:36px}
+.login-box h1{font-size:20px;font-weight:900;text-align:center;margin-bottom:16px}
+.login-box .note{font-size:12px;color:var(--muted);line-height:1.7;background:var(--bg-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:20px}
 input,select,textarea{width:100%;padding:11px 14px;background:var(--bg-2);border:1px solid var(--line);border-radius:10px;color:var(--text);font-family:var(--font-body);font-size:14px;outline:none;transition:.2s}
 input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 .login-box input{margin-bottom:16px}
@@ -74,8 +75,8 @@ tr:last-child td{border-bottom:none}
 <div class="container">
   <div class="login-box" id="loginPage">
     <h1>🔐 DG 管理后台</h1>
-    <input type="password" id="adminPwd" placeholder="管理员密码（qwer12345）" style="margin-bottom:12px">
-    <input type="password" id="adminToken" placeholder="GitHub Token（第一次输，之后自动记住）" onkeydown="if(event.key==='Enter')login()">
+    <p class="note">本页是 GitHub Pages 静态页面，源码公开、没有服务端密码校验。GitHub Token 是唯一凭据，仅保存在你本机浏览器；留空可只读查看工单，回复工单需要带仓库 Issue 写权限的有效 Token。请勿在公共电脑勾选记住。</p>
+    <input type="password" id="adminToken" placeholder="GitHub Token（可选，回复工单时需要）" onkeydown="if(event.key==='Enter')login()">
     <button class="btn btn-primary" style="width:100%" onclick="login()">进入后台</button>
   </div>
   <div id="adminPage" style="display:none">
@@ -112,61 +113,125 @@ tr:last-child td{border-bottom:none}
     <div class="field"><label>提交时间</label><div class="val" id="mTime"></div></div>
     <div class="field"><label>提交人</label><div class="val" id="mUser"></div></div>
     <div class="field"><label>当前状态</label><select id="mStatus"><option value="pending">待处理</option><option value="processing">处理中</option><option value="fixed">已修复</option><option value="ignored">已忽略</option></select></div>
-    <div class="field"><label>内部备注</label><textarea id="mNote" rows="3" placeholder="比如：该样本哈希已加入黑名单，6.6.1版本修复"></textarea></div>
+    <div class="field"><label>内部备注（作为 Issue 评论发出）</label><textarea id="mNote" rows="3" placeholder="比如：该样本哈希已加入黑名单，下一版本修复"></textarea></div>
     <div class="actions"><button class="btn btn-primary" onclick="saveTicket()">保存修改</button><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>
   </div>
 </div>
 <script>
-const ADMIN_PWD = "qwer12345";
+const REPO = "kittyguard/kittyguard";
+const ISSUES_URL = "https://api.github.com/repos/" + REPO + "/issues?state=all&per_page=100";
 let tickets = [];
-let ghToken = localStorage.getItem('dg_admin_gh_token');
+let ghToken = localStorage.getItem('dg_admin_gh_token') || "";
 let currentTicketId = null;
+
 function login(){
-  const pwd=document.getElementById('adminPwd').value;
-  if(pwd===ADMIN_PWD){
-    if(!ghToken){
-      ghToken = document.getElementById('adminToken').value.trim();
-      localStorage.setItem('dg_admin_gh_token', ghToken);
-    }
-    if(!ghToken){alert('请输入GitHub Token');return}
-    document.getElementById('loginPage').style.display='none';
-    document.getElementById('adminPage').style.display='block';
-    loadTickets();
-  } else alert('密码错误');
+  ghToken = document.getElementById('adminToken').value.trim();
+  if(ghToken){ localStorage.setItem('dg_admin_gh_token', ghToken); }
+  else { localStorage.removeItem('dg_admin_gh_token'); }
+  document.getElementById('loginPage').style.display='none';
+  document.getElementById('adminPage').style.display='block';
+  loadTickets();
 }
+
+async function fetchIssues(useToken){
+  const headers = useToken && ghToken ? {Authorization:"token " + ghToken} : {};
+  return await fetch(ISSUES_URL, {headers});
+}
+
 async function loadTickets(){
-  const res = await fetch('https://api.github.com/repos/kittyguard/kittyguard/issues?state=all&per_page=100', {headers:{Authorization:`token ${ghToken}`}});
-  const issues = await res.json();
+  let res;
+  try{ res = await fetchIssues(true); }
+  catch(e){ alert('网络异常，无法连接 GitHub，请检查代理或网络后重试'); return; }
+  // 带失效 Token 可能被拒；公开仓库回退匿名只读拉取一次。
+  if((res.status===401 || res.status===403) && ghToken){
+    try{ res = await fetchIssues(false); }catch(e){}
+  }
+  if(!res.ok){
+    let msg = '加载失败 HTTP ' + res.status;
+    if(res.status===404) msg = '仓库未找到：' + REPO;
+    alert(msg); return;
+  }
+  let issues;
+  try{ issues = await res.json(); }catch(e){ alert('返回数据不是有效 JSON'); return; }
+  if(!Array.isArray(issues)){ alert('返回数据异常'); tickets=[]; renderStats(); renderList(); return; }
   tickets = issues.filter(i=>!i.pull_request).map(i=>{
     let type = 'other';
     if(i.title.includes('[Bug上报]')) type='bug';
     if(i.title.includes('[误报上报]')) type='false_positive';
     if(i.title.includes('[功能建议]')) type='feature';
     return {
-      id:i.number, type:type, content:i.body,
+      id:i.number, type:type, content:i.body || '',
       time:new Date(i.created_at).toLocaleString(),
-      user:i.user.login, status: i.state==='open'?'pending':'fixed',
+      user:i.user ? i.user.login : '匿名',
+      status: i.state==='open'?'pending':'fixed',
       note:''
     };
   });
   renderStats(); renderList();
 }
-function logout(){localStorage.removeItem('dg_admin_gh_token');ghToken=null;document.getElementById('adminPage').style.display='none';document.getElementById('loginPage').style.display='block';document.getElementById('adminPwd').value='';}
-function renderStats(){document.getElementById('statTotal').textContent=tickets.length;document.getElementById('statPending').textContent=tickets.filter(t=>t.status==='pending').length;document.getElementById('statProcessing').textContent=tickets.filter(t=>t.status==='processing').length;document.getElementById('statFixed').textContent=tickets.filter(t=>t.status==='fixed').length;}
-function renderList(){const type=document.getElementById('filterType').value,status=document.getElementById('filterStatus').value,kw=document.getElementById('searchKw').value.toLowerCase();let filtered=tickets.filter(t=>{if(type&&t.type!==type)return false;if(status&&t.status!==status)return false;if(kw&&!t.content.toLowerCase().includes(kw))return false;return true;});const typeName={bug:"Bug",false_positive:"误报",feature:"建议",other:"其他"},statusName={pending:"待处理",processing:"处理中",fixed:"已修复",ignored:"已忽略"};let html="";filtered.forEach(t=>{html+=`<tr onclick="openDetail(${t.id})"><td>#${t.id}</td><td><span class="tag tag-${t.type}">${typeName[t.type]}</span></td><td><div class="content-preview">${t.content}</div></td><td>${t.time}</td><td>${t.user}</td><td><span class="status status-${t.status}">${statusName[t.status]}</span></td></tr>`;});if(!filtered.length)html=`<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:40px">暂无匹配工单</td></tr>`;document.getElementById('ticketList').innerHTML=html;}
-function openDetail(id){currentTicketId=id;const t=tickets.find(x=>x.id===id);const typeName={bug:"Bug上报",false_positive:"误报上报",feature:"功能建议",other:"其他"};document.getElementById('mType').textContent=typeName[t.type];document.getElementById('mContent').textContent=t.content;document.getElementById('mTime').textContent=t.time;document.getElementById('mUser').textContent=t.user;document.getElementById('mStatus').value=t.status;document.getElementById('mNote').value="";document.getElementById('ticketModal').style.display='flex';}
+
+function logout(){
+  localStorage.removeItem('dg_admin_gh_token'); ghToken="";
+  document.getElementById('adminPage').style.display='none';
+  document.getElementById('loginPage').style.display='block';
+  document.getElementById('adminToken').value='';
+}
+
+function renderStats(){
+  document.getElementById('statTotal').textContent=tickets.length;
+  document.getElementById('statPending').textContent=tickets.filter(t=>t.status==='pending').length;
+  document.getElementById('statProcessing').textContent=tickets.filter(t=>t.status==='processing').length;
+  document.getElementById('statFixed').textContent=tickets.filter(t=>t.status==='fixed').length;
+}
+function renderList(){
+  const type=document.getElementById('filterType').value,status=document.getElementById('filterStatus').value,kw=document.getElementById('searchKw').value.toLowerCase();
+  let filtered=tickets.filter(t=>{
+    if(type&&t.type!==type)return false;
+    if(status&&t.status!==status)return false;
+    if(kw&&!(t.content||'').toLowerCase().includes(kw))return false;
+    return true;
+  });
+  const typeName={bug:"Bug",false_positive:"误报",feature:"建议",other:"其他"},statusName={pending:"待处理",processing:"处理中",fixed:"已修复",ignored:"已忽略"};
+  let html="";
+  filtered.forEach(t=>{html+=`<tr onclick="openDetail(${t.id})"><td>#${t.id}</td><td><span class="tag tag-${t.type}">${typeName[t.type]}</span></td><td><div class="content-preview">${(t.content||'').replace(/</g,'&lt;')}</div></td><td>${t.time}</td><td>${t.user}</td><td><span class="status status-${t.status}">${statusName[t.status]}</span></td></tr>`;});
+  if(!filtered.length)html=`<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:40px">暂无匹配工单</td></tr>`;
+  document.getElementById('ticketList').innerHTML=html;
+}
+function openDetail(id){
+  currentTicketId=id;const t=tickets.find(x=>x.id===id);if(!t)return;
+  const typeName={bug:"Bug上报",false_positive:"误报上报",feature:"功能建议",other:"其他"};
+  document.getElementById('mType').textContent=typeName[t.type];
+  document.getElementById('mContent').textContent=t.content;
+  document.getElementById('mTime').textContent=t.time;
+  document.getElementById('mUser').textContent=t.user;
+  document.getElementById('mStatus').value=t.status;
+  document.getElementById('mNote').value="";
+  document.getElementById('ticketModal').style.display='flex';
+}
 function closeModal(){document.getElementById('ticketModal').style.display='none';currentTicketId=null;}
+
 async function saveTicket(){
-  const replyText = document.getElementById('mNote').value;
+  const replyText = document.getElementById('mNote').value.trim();
   if(replyText){
-    await fetch(`https://api.github.com/repos/kittyguard/kittyguard/issues/${currentTicketId}/comments`, {
-      method:'POST', headers:{Authorization:`token ${ghToken}`,'Content-Type':'application/json'},
-      body:JSON.stringify({body:replyText})
-    });
+    if(!ghToken){ alert('回复工单需要有效 GitHub Token（当前未填或已失效）'); return; }
+    let res;
+    try{
+      res = await fetch(`https://api.github.com/repos/${REPO}/issues/${currentTicketId}/comments`, {
+        method:'POST', headers:{Authorization:"token " + ghToken,'Content-Type':'application/json'},
+        body:JSON.stringify({body:replyText})
+      });
+    }catch(e){ alert('网络异常，评论发送失败'); return; }
+    if(!res.ok){ alert('评论发送失败 HTTP ' + res.status + '（Token 权限不足或已失效）'); return; }
   }
   closeModal(); loadTickets(); alert('回复已发送给用户');
 }
-function exportCSV(){const header="ID,分类,内容,提交时间,提交人,状态\n";const rows=tickets.map(t=>`${t.id},${t.type},"${t.content.replace(/"/g,'""')}",${t.time},${t.user},${t.status}`).join("\n");const blob=new Blob(["\ufeff"+header+rows],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download="DG反馈工单.csv";a.click();}
+
+function exportCSV(){
+  const header="ID,分类,内容,提交时间,提交人,状态\n";
+  const rows=tickets.map(t=>`${t.id},${t.type},"${(t.content||'').replace(/"/g,'""')}",${t.time},${t.user},${t.status}`).join("\n");
+  const blob=new Blob(["\ufeff"+header+rows],{type:'text/csv'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download="DG反馈工单.csv";a.click();
+}
 </script>
 </body>
 </html>
