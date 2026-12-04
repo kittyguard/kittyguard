@@ -57,10 +57,10 @@ textarea{min-height:160px;resize:vertical}
     </div>
     <button class="btn" onclick="submitViaIssue()">提交反馈（GitHub Issue）</button>
     <div style="text-align:center">
-      <button class="btn-ghost" onclick="submitViaMail()">没有 GitHub 账号？点这里邮件反馈</button>
+      <button class="btn-ghost" onclick="mailUnavailable()">没有 GitHub 账号？邮件反馈暂未配置</button>
     </div>
     <p class="privacy">
-      说明：GitHub Issue 为公开内容，提交后标题与正文对仓库访客可见；维护者在后台回复后，你会在 GitHub 收到通知。邮件反馈通过 Formspree 转发给维护者，不进公开 Issue 列表。
+      说明：GitHub Issue 为公开内容，提交后标题与正文对仓库访客可见；维护者在后台回复后，你会在 GitHub 收到通知。邮件备选通道当前未配置（旧表单已失效），如需反馈请优先使用上方 GitHub Issue。
     </p>
   </div>
 </div>
@@ -92,20 +92,10 @@ function submitViaIssue(){
   setTimeout(()=>{ document.getElementById('toast').style.display='none'; }, 2500);
 }
 
-// 备选：无 GitHub 账号时走 Formspree 邮件转发（不进 Issues，仅维护者邮箱可见）。
-function submitViaMail(){
-  const f = readForm(); if(!f) return;
-  fetch('https://formspree.io/f/xoqyzkwv', {
-    method:'POST',
-    headers:{'Content-Type':'application/json', 'Accept':'application/json'},
-    body:JSON.stringify({ type: f.type, content: f.content, _replyto: 'anonymous@dg.local' })
-  }).then(r=>{
-    if(r.ok){
-      document.getElementById('toast').textContent = '已通过邮件发出，制作人会尽快处理';
-      document.getElementById('toast').style.display = 'block';
-      setTimeout(()=>{ document.getElementById('toast').style.display='none'; document.getElementById('content').value=''; }, 2000);
-    } else { alert('提交失败，请稍后再试'); }
-  }).catch(()=>alert('网络异常，提交失败'));
+// 邮件备选：旧 Formspree 表单 ID 实测已失效（API 返回 404 No form exists），
+// 不再发起会静默失败的请求；待维护者在 Formspree 新建表单、拿到有效 ID 后再接回。
+function mailUnavailable(){
+  alert('邮件反馈通道暂未配置，建议使用上方 GitHub Issue 提交（注册任意 GitHub 账号即可）。');
 }
 </script>
 </body>
